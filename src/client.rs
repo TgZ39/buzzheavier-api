@@ -1,4 +1,4 @@
-use std::{fmt::Display, path::Path};
+use std::{fmt::Display, str::FromStr};
 
 use base64::{Engine, prelude::BASE64_URL_SAFE};
 use reqwest::{Body, Client};
@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::OnceCell;
 
-use crate::{AccountInformation, DirectoryInformation, FileInformation, error::Error};
+use crate::{AccountInformation, DirectoryInformation, FileInformation, error::{BuzzError, BuzzResult}};
 
 pub struct Authenticated {
     account_id: String,
@@ -56,9 +56,35 @@ impl BuzzheavierClient<Anonymous> {
     }
 }
 
+// #[derive(Deserialize)]
+// struct Wrapper<D> {
+//     data: D,
+// }
+
 #[derive(Deserialize)]
-struct Wrapper<D> {
-    data: D,
+#[serde(untagged)]
+enum ResultWrapper<T> {
+    Ok {
+        code: u16,
+        data: T
+    },
+    Error {
+        code: u16,
+        error: String
+    }
+}
+
+impl<T> Into<BuzzResult<T, BuzzError>> for ResultWrapper<T> {
+    fn into(self) -> BuzzResult<T, BuzzError> {
+        match self {
+            ResultWrapper::Ok { code: _code, data } => {
+                Ok(data)
+            },
+            ResultWrapper::Error { code: _code, error } => {
+                Err(BuzzError::from_str(&error).unwrap())
+            },
+        }
+    }
 }
 
 impl<S> BuzzheavierClient<S> {
@@ -68,11 +94,11 @@ impl<S> BuzzheavierClient<S> {
         content: impl Into<Body>,
         location_id: Option<&str>,
         note: Option<&str>,
-    ) -> crate::error::Result<FileInformation> {
+    ) -> BuzzResult<FileInformation> {
         let name = name.as_ref();
 
         if name.len() > 500 {
-            return Err(Error::NameTooLong { length: name.len() });
+            return Err(BuzzError::NameTooLong { length: name.len() });
         }
 
         let note_base64;
@@ -85,7 +111,7 @@ impl<S> BuzzheavierClient<S> {
 
             if let Some(note) = note {
                 if note.len() > 500 {
-                    return Err(Error::NoteTooLong { length: name.len() });
+                    return Err(BuzzError::NoteTooLong { length: name.len() });
                 }
 
                 note_base64 = BASE64_URL_SAFE.encode(note);
@@ -105,9 +131,8 @@ impl<S> BuzzheavierClient<S> {
             .await?
             .error_for_status()?;
 
-        let wrap_resp = resp.json::<Wrapper<FileInformation>>().await?;
-
-        Ok(wrap_resp.data)
+        let resp = resp.json::<ResultWrapper<FileInformation>>().await?;
+        resp.into()
     }
 }
 
@@ -123,11 +148,11 @@ impl BuzzheavierClient<Authenticated> {
         content: impl Into<Body>,
         location_id: Option<&str>,
         note: Option<&str>,
-    ) -> crate::error::Result<FileInformation> {
+    ) -> BuzzResult<FileInformation> {
         let name = name.as_ref();
 
         if name.len() > 500 {
-            return Err(Error::NameTooLong { length: name.len() });
+            return Err(BuzzError::NameTooLong { length: name.len() });
         }
 
         let note_b64;
@@ -140,7 +165,7 @@ impl BuzzheavierClient<Authenticated> {
 
             if let Some(note) = note {
                 if note.len() > 500 {
-                    return Err(Error::NoteTooLong { length: name.len() });
+                    return Err(BuzzError::NoteTooLong { length: name.len() });
                 }
 
                 note_b64 = BASE64_URL_SAFE.encode(note);
@@ -161,12 +186,11 @@ impl BuzzheavierClient<Authenticated> {
             .await?
             .error_for_status()?;
 
-        let wrap_resp = resp.json::<Wrapper<FileInformation>>().await?;
-
-        Ok(wrap_resp.data)
+        let resp = resp.json::<ResultWrapper<FileInformation>>().await?;
+        resp.into()
     }
 
-    pub async fn account_information(&self) -> crate::error::Result<AccountInformation> {
+    pub async fn account_information(&self) -> BuzzResult<AccountInformation> {
         let url = "https://buzzheavier.com/api/account";
         let resp = self
             .client
@@ -176,12 +200,11 @@ impl BuzzheavierClient<Authenticated> {
             .await?
             .error_for_status()?;
 
-        let wrap_resp = resp.json::<Wrapper<AccountInformation>>().await?;
-
-        Ok(wrap_resp.data)
+        let resp = resp.json::<ResultWrapper<AccountInformation>>().await?;
+        resp.into()
     }
 
-    pub async fn get_root_directory(&self) -> crate::error::Result<DirectoryInformation> {
+    pub async fn get_root_directory(&self) -> BuzzResult<DirectoryInformation> {
         let url = "https://buzzheavier.com/api/fs";
         let resp = self
             .client
@@ -191,15 +214,14 @@ impl BuzzheavierClient<Authenticated> {
             .await?
             .error_for_status()?;
 
-        let wrap_resp = resp.json::<Wrapper<DirectoryInformation>>().await?;
-
-        Ok(wrap_resp.data)
+        let resp = resp.json::<ResultWrapper<DirectoryInformation>>().await?;
+        resp.into()
     }
 
     pub async fn get_directory(
         &self,
         directory_id: impl AsRef<str>,
-    ) -> crate::error::Result<DirectoryInformation> {
+    ) -> BuzzResult<DirectoryInformation> {
         let url = format!("https://buzzheavier.com/api/fs/{}", directory_id.as_ref());
         let resp = self
             .client
@@ -209,15 +231,14 @@ impl BuzzheavierClient<Authenticated> {
             .await?
             .error_for_status()?;
 
-        let wrap_resp = resp.json::<Wrapper<DirectoryInformation>>().await?;
-
-        Ok(wrap_resp.data)
+        let resp = resp.json::<ResultWrapper<DirectoryInformation>>().await?;
+        resp.into()
     }
 
     pub async fn get_file(
         &self,
         file_id: impl AsRef<str>,
-    ) -> crate::error::Result<FileInformation> {
+    ) -> BuzzResult<FileInformation> {
         let url = format!("https://buzzheavier.com/api/fs/{}", file_id.as_ref());
         let resp = self
             .client
@@ -227,19 +248,18 @@ impl BuzzheavierClient<Authenticated> {
             .await?
             .error_for_status()?;
 
-        let wrap_resp = resp.json::<Wrapper<FileInformation>>().await?;
-
-        Ok(wrap_resp.data)
+        let resp = resp.json::<ResultWrapper<FileInformation>>().await?;
+        resp.into()
     }
 
     pub async fn create_directory(
         &self,
         name: impl AsRef<str>,
         parent_directory_id: Option<&str>,
-    ) -> crate::error::Result<String> {
+    ) -> BuzzResult<String> {
         async fn get_root_id(
             client: &BuzzheavierClient<Authenticated>,
-        ) -> crate::error::Result<String> {
+        ) -> BuzzResult<String> {
             let root_dir_info = client.get_root_directory().await?;
             Ok(root_dir_info.id)
         }
@@ -273,16 +293,17 @@ impl BuzzheavierClient<Authenticated> {
             id: String,
         }
 
-        let wrap_resp = resp.json::<Wrapper<Response>>().await?;
+        let resp = resp.json::<ResultWrapper<Response>>().await?;
+        let resp: BuzzResult<Response> = resp.into();
 
-        Ok(wrap_resp.data.id)
+        resp.map(|res| res.id)
     }
 
     pub async fn rename_item(
         &self,
         id: impl AsRef<str>,
         new_name: impl AsRef<str>,
-    ) -> crate::error::Result<()> {
+    ) -> BuzzResult<()> {
         let body = json!({ "name": new_name.as_ref()});
 
         let url = format!("https://buzzheavier.com/api/fs/{}", id.as_ref());
@@ -301,11 +322,11 @@ impl BuzzheavierClient<Authenticated> {
         &self,
         current_id: impl AsRef<str>,
         new_parent_id: impl AsRef<str>,
-    ) -> crate::error::Result<()> {
+    ) -> BuzzResult<()> {
         let body = json!({ "parentId": new_parent_id.as_ref()});
 
         let url = format!("https://buzzheavier.com/api/fs/{}", current_id.as_ref());
-        self.client
+        let resp = self.client
             .put(url)
             .bearer_auth(self.account_id())
             .json(&body)
@@ -313,30 +334,32 @@ impl BuzzheavierClient<Authenticated> {
             .await?
             .error_for_status()?;
 
-        Ok(())
+        let resp = resp.json::<ResultWrapper<()>>().await?;
+        resp.into()
     }
 
-    pub async fn delete_item(&self, id: impl AsRef<str>) -> crate::error::Result<()> {
+    pub async fn delete_item(&self, id: impl AsRef<str>) -> BuzzResult<()> {
         let url = format!("https://buzzheavier.com/api/fs/{}", id.as_ref());
-        self.client
+        let resp = self.client
             .delete(url)
             .bearer_auth(self.account_id())
             .send()
             .await?
             .error_for_status()?;
 
-        Ok(())
+        let resp = resp.json::<ResultWrapper<()>>().await?;
+        resp.into()
     }
 
     pub async fn add_file_note(
         &self,
         file_id: impl AsRef<str>,
         note: impl Display,
-    ) -> crate::error::Result<()> {
+    ) -> BuzzResult<()> {
         let body = json!({ "note": note.to_string() });
 
         let url = format!("https://buzzheavier.com/api/fs/{}", file_id.as_ref());
-        self.client
+        let resp = self.client
             .put(url)
             .bearer_auth(self.account_id())
             .json(&body)
@@ -344,6 +367,7 @@ impl BuzzheavierClient<Authenticated> {
             .await?
             .error_for_status()?;
 
-        Ok(())
+        let resp = resp.json::<ResultWrapper<()>>().await?;
+        resp.into()
     }
 }
