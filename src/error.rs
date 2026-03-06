@@ -28,7 +28,7 @@ pub enum BuzzError {
     #[error("Item with given id was not found")]
     NotFound,
     #[error("Unkown error: {0}")]
-    Other(String)
+    Other(String),
 }
 
 impl FromStr for BuzzError {
@@ -45,7 +45,7 @@ impl FromStr for BuzzError {
             "method not allowed" => Self::MethodNotAllowed,
             "unauthorized" => Self::Unauthorized,
             "not found" | "requested resource not found or is root directory" => Self::NotFound,
-            _ => Self::Other(lowercase)
+            _ => Self::Other(lowercase),
         };
 
         Ok(err)

@@ -1,15 +1,18 @@
 use std::{fmt::Display, str::FromStr};
 
 use base64::{Engine, prelude::BASE64_URL_SAFE};
-use reqwest::{Body, Client};
-use serde::Deserialize;
+use reqwest::{Body, Client, Method};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
 use tokio::sync::OnceCell;
 
-use crate::{AccountInformation, DirectoryInformation, FileInformation, error::{BuzzError, BuzzResult}};
+use crate::{
+    AccountInformation, DirectoryInformation, FileInformation,
+    error::{BuzzError, BuzzResult},
+};
 
 pub struct Authenticated {
-    account_id: String,
+    login_id: String,
     root_directory_id: OnceCell<String>,
 }
 pub struct Anonymous;
@@ -20,14 +23,14 @@ pub struct BuzzheavierClient<S> {
 }
 
 impl BuzzheavierClient<()> {
-    pub fn new_authenticated(account_id: impl Into<String>) -> BuzzheavierClient<Authenticated> {
+    pub fn new_authenticated(login_id: impl Into<String>) -> BuzzheavierClient<Authenticated> {
         BuzzheavierClient {
             client: Client::builder()
                 .user_agent("Buzzheavier API Client")
                 .build()
                 .unwrap(),
             state: Authenticated {
-                account_id: account_id.into(),
+                login_id: login_id.into(),
                 root_directory_id: OnceCell::new(),
             },
         }
@@ -45,11 +48,11 @@ impl BuzzheavierClient<()> {
 }
 
 impl BuzzheavierClient<Anonymous> {
-    pub fn authenticate(self, account_id: impl Into<String>) -> BuzzheavierClient<Authenticated> {
+    pub fn authenticate(self, login_id: impl Into<String>) -> BuzzheavierClient<Authenticated> {
         BuzzheavierClient {
             client: self.client,
             state: Authenticated {
-                account_id: account_id.into(),
+                login_id: login_id.into(),
                 root_directory_id: OnceCell::new(),
             },
         }
@@ -64,25 +67,17 @@ impl BuzzheavierClient<Anonymous> {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum ResultWrapper<T> {
-    Ok {
-        code: u16,
-        data: T
-    },
-    Error {
-        code: u16,
-        error: String
-    }
+    Ok { code: u16, data: T },
+    Error { code: u16, error: String },
 }
 
-impl<T> Into<BuzzResult<T, BuzzError>> for ResultWrapper<T> {
-    fn into(self) -> BuzzResult<T, BuzzError> {
-        match self {
-            ResultWrapper::Ok { code: _code, data } => {
-                Ok(data)
-            },
+impl<T> From<ResultWrapper<T>> for BuzzResult<T> {
+    fn from(value: ResultWrapper<T>) -> Self {
+        match value {
+            ResultWrapper::Ok { code: _code, data } => Ok(data),
             ResultWrapper::Error { code: _code, error } => {
                 Err(BuzzError::from_str(&error).unwrap())
-            },
+            }
         }
     }
 }
@@ -137,8 +132,37 @@ impl<S> BuzzheavierClient<S> {
 }
 
 impl BuzzheavierClient<Authenticated> {
-    pub fn account_id(&self) -> &str {
-        &self.state.account_id
+    async fn execute<T: DeserializeOwned>(
+        &self,
+        url: &str,
+        method: Method,
+        body: Option<impl Into<Body>>,
+        body_json: Option<&impl Serialize>,
+        query_params: Option<&impl Serialize>,
+    ) -> BuzzResult<T> {
+        let mut req = self
+            .client
+            .request(method, url)
+            .bearer_auth(self.login_id());
+
+        if let Some(body) = body {
+            req = req.body(body);
+        }
+        if let Some(json) = body_json {
+            req = req.json(json);
+        }
+
+        if let Some(query_params) = query_params {
+            req = req.query(query_params);
+        }
+
+        let resp = req.send().await?.error_for_status()?;
+        let resp = resp.json::<ResultWrapper<T>>().await?;
+        resp.into()
+    }
+
+    pub fn login_id(&self) -> &str {
+        &self.state.login_id
     }
 
     pub async fn upload(
@@ -175,47 +199,40 @@ impl BuzzheavierClient<Authenticated> {
             params
         };
 
+        let body = content.into();
         let url = format!("https://w.buzzheavier.com/{}/{name}", parent_id.as_ref());
-        let resp = self
-            .client
-            .put(url)
-            .bearer_auth(self.account_id())
-            .query(&query_params)
-            .body(content)
-            .send()
-            .await?
-            .error_for_status()?;
-
-        let resp = resp.json::<ResultWrapper<FileInformation>>().await?;
-        resp.into()
+        self.execute(
+            &url,
+            Method::PUT,
+            Some(body),
+            None::<&()>,
+            Some(&query_params),
+        )
+        .await
     }
 
     pub async fn account_information(&self) -> BuzzResult<AccountInformation> {
         let url = "https://buzzheavier.com/api/account";
-        let resp = self
-            .client
-            .get(url)
-            .bearer_auth(self.account_id())
-            .send()
-            .await?
-            .error_for_status()?;
-
-        let resp = resp.json::<ResultWrapper<AccountInformation>>().await?;
-        resp.into()
+        self.execute(
+            url,
+            Method::GET,
+            None::<String>,
+            None::<&()>,
+            None::<&String>,
+        )
+        .await
     }
 
     pub async fn get_root_directory(&self) -> BuzzResult<DirectoryInformation> {
         let url = "https://buzzheavier.com/api/fs";
-        let resp = self
-            .client
-            .get(url)
-            .bearer_auth(self.account_id())
-            .send()
-            .await?
-            .error_for_status()?;
-
-        let resp = resp.json::<ResultWrapper<DirectoryInformation>>().await?;
-        resp.into()
+        self.execute(
+            url,
+            Method::GET,
+            None::<String>,
+            None::<&()>,
+            None::<&String>,
+        )
+        .await
     }
 
     pub async fn get_directory(
@@ -223,33 +240,26 @@ impl BuzzheavierClient<Authenticated> {
         directory_id: impl AsRef<str>,
     ) -> BuzzResult<DirectoryInformation> {
         let url = format!("https://buzzheavier.com/api/fs/{}", directory_id.as_ref());
-        let resp = self
-            .client
-            .get(url)
-            .bearer_auth(self.account_id())
-            .send()
-            .await?
-            .error_for_status()?;
-
-        let resp = resp.json::<ResultWrapper<DirectoryInformation>>().await?;
-        resp.into()
+        self.execute(
+            &url,
+            Method::GET,
+            None::<String>,
+            None::<&()>,
+            None::<&String>,
+        )
+        .await
     }
 
-    pub async fn get_file(
-        &self,
-        file_id: impl AsRef<str>,
-    ) -> BuzzResult<FileInformation> {
+    pub async fn get_file(&self, file_id: impl AsRef<str>) -> BuzzResult<FileInformation> {
         let url = format!("https://buzzheavier.com/api/fs/{}", file_id.as_ref());
-        let resp = self
-            .client
-            .get(url)
-            .bearer_auth(self.account_id())
-            .send()
-            .await?
-            .error_for_status()?;
-
-        let resp = resp.json::<ResultWrapper<FileInformation>>().await?;
-        resp.into()
+        self.execute(
+            &url,
+            Method::GET,
+            None::<String>,
+            None::<&()>,
+            None::<&String>,
+        )
+        .await
     }
 
     pub async fn create_directory(
@@ -257,9 +267,7 @@ impl BuzzheavierClient<Authenticated> {
         name: impl AsRef<str>,
         parent_directory_id: Option<&str>,
     ) -> BuzzResult<String> {
-        async fn get_root_id(
-            client: &BuzzheavierClient<Authenticated>,
-        ) -> BuzzResult<String> {
+        async fn get_root_id(client: &BuzzheavierClient<Authenticated>) -> BuzzResult<String> {
             let root_dir_info = client.get_root_directory().await?;
             Ok(root_dir_info.id)
         }
@@ -268,34 +276,30 @@ impl BuzzheavierClient<Authenticated> {
             Some(id) => id,
             None => {
                 // TODO: don't use tokios OnceCell for this
-                self
-                    .state
+                self.state
                     .root_directory_id
                     .get_or_try_init(async || get_root_id(self).await)
                     .await?
             }
         };
 
-        let body = json!({ "name": name.as_ref() });
-
-        let url = format!("https://buzzheavier.com/api/fs/{parent_id}");
-        let resp = self
-            .client
-            .post(url)
-            .bearer_auth(self.account_id())
-            .json(&body)
-            .send()
-            .await?
-            .error_for_status()?;
-
         #[derive(Deserialize)]
         struct Response {
             id: String,
         }
 
-        let resp = resp.json::<ResultWrapper<Response>>().await?;
-        let resp: BuzzResult<Response> = resp.into();
+        let body = json!({ "name": name.as_ref() });
 
+        let url = format!("https://buzzheavier.com/api/fs/{parent_id}");
+        let resp = self
+            .execute::<Response>(
+                &url,
+                Method::POST,
+                None::<String>,
+                Some(&body),
+                None::<&String>,
+            )
+            .await;
         resp.map(|res| res.id)
     }
 
@@ -307,15 +311,14 @@ impl BuzzheavierClient<Authenticated> {
         let body = json!({ "name": new_name.as_ref()});
 
         let url = format!("https://buzzheavier.com/api/fs/{}", id.as_ref());
-        self.client
-            .patch(url)
-            .bearer_auth(self.account_id())
-            .json(&body)
-            .send()
-            .await?
-            .error_for_status()?;
-
-        Ok(())
+        self.execute(
+            &url,
+            Method::PATCH,
+            None::<String>,
+            Some(&body),
+            None::<&String>,
+        )
+        .await
     }
 
     pub async fn move_item(
@@ -326,29 +329,26 @@ impl BuzzheavierClient<Authenticated> {
         let body = json!({ "parentId": new_parent_id.as_ref()});
 
         let url = format!("https://buzzheavier.com/api/fs/{}", current_id.as_ref());
-        let resp = self.client
-            .put(url)
-            .bearer_auth(self.account_id())
-            .json(&body)
-            .send()
-            .await?
-            .error_for_status()?;
-
-        let resp = resp.json::<ResultWrapper<()>>().await?;
-        resp.into()
+        self.execute(
+            &url,
+            Method::PUT,
+            None::<String>,
+            Some(&body),
+            None::<&String>,
+        )
+        .await
     }
 
     pub async fn delete_item(&self, id: impl AsRef<str>) -> BuzzResult<()> {
         let url = format!("https://buzzheavier.com/api/fs/{}", id.as_ref());
-        let resp = self.client
-            .delete(url)
-            .bearer_auth(self.account_id())
-            .send()
-            .await?
-            .error_for_status()?;
-
-        let resp = resp.json::<ResultWrapper<()>>().await?;
-        resp.into()
+        self.execute(
+            &url,
+            Method::DELETE,
+            None::<String>,
+            None::<&()>,
+            None::<&String>,
+        )
+        .await
     }
 
     pub async fn add_file_note(
@@ -359,15 +359,13 @@ impl BuzzheavierClient<Authenticated> {
         let body = json!({ "note": note.to_string() });
 
         let url = format!("https://buzzheavier.com/api/fs/{}", file_id.as_ref());
-        let resp = self.client
-            .put(url)
-            .bearer_auth(self.account_id())
-            .json(&body)
-            .send()
-            .await?
-            .error_for_status()?;
-
-        let resp = resp.json::<ResultWrapper<()>>().await?;
-        resp.into()
+        self.execute(
+            &url,
+            Method::PUT,
+            None::<String>,
+            Some(&body),
+            None::<&String>,
+        )
+        .await
     }
 }
