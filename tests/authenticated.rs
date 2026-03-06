@@ -1,8 +1,13 @@
 use buzzheavier_api::{BuzzheavierClient, StorageLocation};
+use uuid::Uuid;
 
 pub const TEST_ACCOUNT_LOGIN: &str = "WQXE3R39FFWXYO28NRQH";
 pub const TEST_ACCOUNT_ID: &str = "3dwcxfj2605r";
 pub const TEST_ROOT_DIR_ID: &str = "ozm2yrz77n11";
+
+fn random_file_name() -> String {
+    Uuid::new_v4().to_string()
+}
 
 #[tokio::test]
 async fn upload_authenticated() {
@@ -10,7 +15,7 @@ async fn upload_authenticated() {
 
     let info = client
         .upload(
-            "test_upload_authenticated.txt",
+            random_file_name(),
             TEST_ROOT_DIR_ID,
             "Hello World!",
             None,
@@ -29,7 +34,7 @@ async fn upload_authenticated_location_id() {
 
     let info = client
         .upload(
-            "test_upload_authenticated_location_id.txt",
+            random_file_name(),
             TEST_ROOT_DIR_ID,
             "Hello World!",
             Some(StorageLocation::LOCATION_ID_EASTERN_US),
@@ -49,7 +54,7 @@ async fn upload_authenticated_note() {
 
     let info = client
         .upload(
-            "test_upload_authenticated_note.txt",
+            random_file_name(),
             TEST_ROOT_DIR_ID,
             "Hello World!",
             None,
