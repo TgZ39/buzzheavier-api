@@ -1,11 +1,12 @@
 use buzzheavier_api::{BuzzheavierClient, StorageLocation};
 
-pub const TEST_ACCOUNT_ID: &str = "WQXE3R39FFWXYO28NRQH";
+pub const TEST_ACCOUNT_LOGIN: &str = "WQXE3R39FFWXYO28NRQH";
+pub const TEST_ACCOUNT_ID: &str = "3dwcxfj2605r";
 pub const TEST_ROOT_DIR_ID: &str = "ozm2yrz77n11";
 
 #[tokio::test]
 async fn upload_authenticated() {
-    let client = BuzzheavierClient::new_authenticated(TEST_ACCOUNT_ID);
+    let client = BuzzheavierClient::new_authenticated(TEST_ACCOUNT_LOGIN);
 
     let info = client
         .upload(
@@ -24,7 +25,7 @@ async fn upload_authenticated() {
 
 #[tokio::test]
 async fn upload_authenticated_location_id() {
-    let client = BuzzheavierClient::new_authenticated(TEST_ACCOUNT_ID);
+    let client = BuzzheavierClient::new_authenticated(TEST_ACCOUNT_LOGIN);
 
     let info = client
         .upload(
@@ -44,7 +45,7 @@ async fn upload_authenticated_location_id() {
 
 #[tokio::test]
 async fn upload_authenticated_note() {
-    let client = BuzzheavierClient::new_authenticated(TEST_ACCOUNT_ID);
+    let client = BuzzheavierClient::new_authenticated(TEST_ACCOUNT_LOGIN);
 
     let info = client
         .upload(
@@ -61,3 +62,32 @@ async fn upload_authenticated_note() {
     assert_eq!(info.note.as_deref(), Some("Some Note"));
     assert_eq!(info.parent_id.as_deref(), Some(TEST_ROOT_DIR_ID));
 }
+
+#[tokio::test]
+async fn account_information() {
+    let client = BuzzheavierClient::new_authenticated(TEST_ACCOUNT_LOGIN);
+
+    let info = client.account_information().await.unwrap();
+
+    assert_eq!(info.id, TEST_ACCOUNT_ID);
+}
+
+#[tokio::test]
+async fn get_root_directory() {
+    let client = BuzzheavierClient::new_authenticated(TEST_ACCOUNT_LOGIN);
+
+    let info = client.get_root_directory().await.unwrap();
+
+    assert_eq!(info.name, "root");
+    assert_eq!(info.id, TEST_ROOT_DIR_ID);
+}
+
+// #[tokio::test]
+// async fn get_directory() {
+//     let client = BuzzheavierClient::new_authenticated(TEST_ACCOUNT_LOGIN);
+
+//     let info = client.get_directory(directory_id)
+
+//     assert_eq!(info.name, "root");
+//     assert_eq!(info.id, TEST_ROOT_DIR_ID);
+// }

@@ -1,7 +1,5 @@
 use buzzheavier_api::{BuzzheavierClient, StorageLocation};
 
-
-
 #[tokio::test]
 async fn upload_anonymous() {
     let client = BuzzheavierClient::new_anonymous();
