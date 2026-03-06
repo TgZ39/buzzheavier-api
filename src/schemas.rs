@@ -50,22 +50,23 @@ pub struct FileInformation {
 pub struct DirectoryInformation {
     pub id: String,
     pub name: String,
-    pub location_id: Option<String>,
+    //pub location_id: Option<String>,
     pub parent_id: Option<String>,
     pub views: u64,
     pub downloads: u64,
-    pub sha1: Option<String>,
+    //pub sha1: Option<String>,
     pub note: Option<String>,
     pub created_at: DateTime<Utc>,
+    #[serde(default)]
     pub children: Vec<ItemInformation>,
 }
 
 #[derive(Deserialize, Debug, Hash, Clone, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountInformation {
-    created_at: DateTime<Utc>,
-    id: String,
-    locations: Vec<StorageLocation>,
-    searchable: bool,
+    pub created_at: DateTime<Utc>,
+    pub id: String,
+    pub locations: Vec<StorageLocation>,
+    pub searchable: bool,
     // TODO: template
 }
