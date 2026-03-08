@@ -5,7 +5,7 @@ pub const TEST_ACCOUNT_LOGIN: &str = "WQXE3R39FFWXYO28NRQH";
 pub const TEST_ACCOUNT_ID: &str = "3dwcxfj2605r";
 pub const TEST_ROOT_DIR_ID: &str = "ozm2yrz77n11";
 
-fn random_file_name() -> String {
+fn random_name() -> String {
     Uuid::new_v4().to_string()
 }
 
@@ -14,13 +14,7 @@ async fn upload_authenticated() {
     let client = BuzzheavierClient::new_authenticated(TEST_ACCOUNT_LOGIN);
 
     let info = client
-        .upload(
-            random_file_name(),
-            TEST_ROOT_DIR_ID,
-            "Hello World!",
-            None,
-            None,
-        )
+        .upload(random_name(), TEST_ROOT_DIR_ID, "Hello World!", None, None)
         .await
         .expect("upload failed");
 
@@ -34,7 +28,7 @@ async fn upload_authenticated_location_id() {
 
     let info = client
         .upload(
-            random_file_name(),
+            random_name(),
             TEST_ROOT_DIR_ID,
             "Hello World!",
             Some(StorageLocation::LOCATION_ID_EASTERN_US),
@@ -54,7 +48,7 @@ async fn upload_authenticated_note() {
 
     let info = client
         .upload(
-            random_file_name(),
+            random_name(),
             TEST_ROOT_DIR_ID,
             "Hello World!",
             None,
@@ -85,6 +79,13 @@ async fn get_root_directory() {
 
     assert_eq!(info.name, "root");
     assert_eq!(info.id, TEST_ROOT_DIR_ID);
+}
+
+#[tokio::test]
+async fn create_directory() {
+    let client = BuzzheavierClient::new_authenticated(TEST_ACCOUNT_LOGIN);
+
+    let _info = client.create_directory(random_name(), None).await.unwrap();
 }
 
 // #[tokio::test]
