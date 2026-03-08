@@ -1,4 +1,4 @@
-use std::{convert::Infallible, str::FromStr};
+use std::{convert::Infallible, io, str::FromStr};
 
 use thiserror::Error;
 
@@ -9,6 +9,8 @@ pub type BuzzResult<T, E = BuzzError> = core::result::Result<T, E>;
 pub enum BuzzError {
     #[error("HTTP error: {0}")]
     Http(#[from] reqwest::Error),
+    #[error("Io error: {0}")]
+    Io(#[from] io::Error),
     #[error("Maximum name length is 500 but this was {length}")]
     NameTooLong { length: usize },
     #[error("Maximum note length is 500 but this was {length}")]
@@ -49,5 +51,11 @@ impl FromStr for BuzzError {
         };
 
         Ok(err)
+    }
+}
+
+impl BuzzError {
+    pub fn other(msg: impl Into<String>) -> Self {
+        Self::Other(msg.into())
     }
 }

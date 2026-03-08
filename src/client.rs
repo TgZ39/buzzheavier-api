@@ -1,10 +1,11 @@
 use std::{fmt::Display, str::FromStr};
 
+use async_once_cell::OnceCell;
 use base64::{Engine, prelude::BASE64_URL_SAFE};
-use reqwest::{Body, Client, Method};
+use futures_util::{AsyncWrite, StreamExt};
+use reqwest::{Body, Client, Method, Url, header::HeaderMap};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
-use tokio::sync::OnceCell;
 
 use crate::{
     AccountInformation, DirectoryInformation, FileInformation,
@@ -83,6 +84,32 @@ impl<T> From<ResultWrapper<T>> for BuzzResult<T> {
 }
 
 impl<S> BuzzheavierClient<S> {
+    async fn execute_anon<T: DeserializeOwned>(
+        &self,
+        url: &str,
+        method: Method,
+        body: Option<impl Into<Body>>,
+        body_json: Option<&impl Serialize>,
+        query_params: Option<&impl Serialize>,
+    ) -> BuzzResult<T> {
+        let mut req = self.client.request(method, url);
+
+        if let Some(body) = body {
+            req = req.body(body);
+        }
+        if let Some(json) = body_json {
+            req = req.json(json);
+        }
+
+        if let Some(query_params) = query_params {
+            req = req.query(query_params);
+        }
+
+        let resp = req.send().await?.error_for_status()?;
+        let resp = resp.json::<ResultWrapper<T>>().await?;
+        resp.into()
+    }
+
     pub async fn upload_anonymous(
         &self,
         name: impl AsRef<str>,
@@ -117,17 +144,74 @@ impl<S> BuzzheavierClient<S> {
         };
 
         let url = format!("https://w.buzzheavier.com/{name}");
-        let resp = self
+        self.execute_anon(
+            &url,
+            Method::PUT,
+            Some(content),
+            None::<&()>,
+            Some(&query_params),
+        )
+        .await
+    }
+
+    pub async fn download<W: AsyncWrite + Unpin + ?Sized>(
+        &self,
+        file_id: impl AsRef<str>,
+        writer: &mut W,
+    ) -> BuzzResult<usize> {
+        let url = format!("https://buzzheavier.com/{}/download", file_id.as_ref());
+        let headers = {
+            let mut headers = HeaderMap::new();
+
+            let file_url = format!("https://buzzheavier.com/{}", file_id.as_ref());
+
+            headers.insert("hx-current-url", file_url.parse().unwrap());
+            headers.insert("hx-request", "true".parse().unwrap());
+            headers.insert("referer", file_url.parse().unwrap());
+
+            headers
+        };
+
+        let redirect_resp = self
             .client
-            .put(url)
-            .query(&query_params)
-            .body(content)
+            .head(url)
+            .headers(headers)
             .send()
             .await?
             .error_for_status()?;
 
-        let resp = resp.json::<ResultWrapper<FileInformation>>().await?;
-        resp.into()
+        let Some(redirect_url) = redirect_resp.headers().get("Hx-Redirect") else {
+            return Err(BuzzError::NotFound);
+        };
+        let redirect_path = match Url::parse(
+            redirect_url
+                .to_str()
+                .expect("failed to convert Hx-Redirect header to str"),
+        ) {
+            Ok(url) => url.path().to_string(),
+            Err(e) => {
+                return Err(BuzzError::Other(format!("Invalid redirect url: {e}")));
+            }
+        };
+
+        let download_url = format!("https://buzzheavier.com{}", redirect_path);
+        let resp = self
+            .client
+            .get(download_url)
+            .send()
+            .await?
+            .error_for_status()?;
+        let mut stream = resp.bytes_stream();
+
+        let mut bytes_written = 0;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk?;
+
+            futures_util::io::copy(chunk.as_ref(), writer).await?;
+            bytes_written += chunk.len();
+        }
+
+        Ok(bytes_written)
     }
 }
 
@@ -267,18 +351,12 @@ impl BuzzheavierClient<Authenticated> {
         name: impl AsRef<str>,
         parent_directory_id: Option<&str>,
     ) -> BuzzResult<String> {
-        async fn get_root_id(client: &BuzzheavierClient<Authenticated>) -> BuzzResult<String> {
-            let root_dir_info = client.get_root_directory().await?;
-            Ok(root_dir_info.id)
-        }
-
         let parent_id = match parent_directory_id {
             Some(id) => id,
             None => {
-                // TODO: don't use tokios OnceCell for this
                 self.state
                     .root_directory_id
-                    .get_or_try_init(async || get_root_id(self).await)
+                    .get_or_try_init(async { self.get_root_directory().await.map(|info| info.id) })
                     .await?
             }
         };
